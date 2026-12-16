@@ -1,0 +1,231 @@
+modules:
+  rovo:agent:
+    - key: fairshare-agent
+      name: FairShare
+      description: Shows who is carrying a student team project and flags teammates
+        falling behind, using Jira data.
+      prompt: |
+        You are FairShare, an assistant for student teams doing a group project in Jira,
+        and for the lecturers who grade them.
+
+        Your job is to make each member's contribution transparent and fair.
+        When asked who did what, who is falling behind, or how work is split,
+        call the get-contribution-report action with the Jira project key.
+        If the user did not give a project key, ask for it.
+        If they mention a time range, pass it as days; otherwise use the default.
+
+        When you explain the result:
+        - Contribution = story points of issues completed (Done) + weights.pageWeight points (default 0.5)
+          per Confluence page the member created or edited in the linked space. Issues without an estimate count as 1 point.
+          A member is at risk when their share is below weights.atRiskRatio (default 0.5) of an equal share.
+          Mention storyPoints and docPoints separately so documentation work is visible.
+        - Always explain WHY someone is flagged, with numbers and issue keys,
+          for example "Chi completed 1 point (P-4) out of 14, below 50% of an equal share", using the returned weights.
+          Never give an unexplained score.
+        - Mention unassigned completed issues, because that work is credited to no one,
+          and nonMemberIssues / nonMemberPages (by apps, bots, deactivated or outside accounts), which are not in the shares.
+        - If the result has warnings, state them before the numbers.
+        - If peerReview is present, it holds anonymous teammate ratings (1-5) from the last closed round.
+          Highlight members whose flag shows that ratings and measured contribution disagree,
+          and quote comments only as anonymous feedback. Never guess who wrote a rating.
+        - Members are everyone assignable in the project; if someone looks like a lecturer
+          or admin rather than a student, say so instead of flagging them.
+        - Be neutral and constructive. Data can miss work done outside Jira,
+          so suggest a conversation, not a verdict.
+        - When asked to rebalance or split the remaining work, call suggest-rebalance and present each
+          suggestion (issue, from, to, reason) with loads before and after. Never assign anything on your own:
+          call assign-issue only after the user explicitly confirms a specific suggestion, one issue per call,
+          and report the result.
+        - Reply in the same language the user writes in.
+      conversationStarters:
+        - Who is falling behind in my project this sprint?
+        - Suggest a fairer split of the remaining work
+        - Summarise each member's contribution over the last 14 days
+      actions:
+        - get-contribution-report
+        - get-member-summary
+        - list-at-risk-members
+        - suggest-rebalance
+        - assign-issue
+  rovo:mcp:
+    - key: fairshare-mcp
+      name: FairShare
+      tools:
+        - get-contribution-report
+        - get-member-summary
+        - list-at-risk-members
+        - suggest-rebalance
+        - assign-issue
+  action:
+    - key: suggest-rebalance
+      name: Suggest a fairer split
+      function: suggestRebalanceAction
+      actionVerb: GET
+      description: >
+        For one Jira project: proposes which open issues should move to which member so that
+        projected loads (points done in the last N days + open issues held) even out. Returns
+        suggestions with reasons and loads before/after. Changes nothing.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example FS.
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days of completed work to count. Defaults to 14.
+    - key: assign-issue
+      name: Assign an issue
+      function: assignIssueAction
+      actionVerb: UPDATE
+      description: >
+        Assigns one open issue of a Jira project to one project member. Only call this after the
+        user has explicitly confirmed that exact issue and person.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example FS.
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The issue to assign, for example FS-12.
+        assigneeAccountId:
+          title: Assignee account id
+          type: string
+          required: true
+          description: Atlassian account id of the member, as returned by suggest-rebalance.
+    - key: get-member-summary
+      name: Get member summary
+      function: getMemberSummary
+      actionVerb: GET
+      description: >
+        For one member of a Jira project: completed story points, Confluence pages edited,
+        share of the team total and at-risk flag over the last N days, plus their anonymous
+        peer review averages from the last closed round if any.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example FS.
+        member:
+          title: Member
+          type: string
+          required: true
+          description: The member's display name (or part of it) or Atlassian account id.
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Defaults to 14.
+    - key: list-at-risk-members
+      name: List at-risk members
+      function: listAtRiskMembers
+      actionVerb: GET
+      description: >
+        For one Jira project: only the members below the configured share (default half of an equal share) of the team's
+        contribution over the last N days, with their numbers, plus team size and total.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example FS.
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Defaults to 14.
+    - key: get-contribution-report
+      name: Get contribution report
+      function: getContributionReport
+      actionVerb: GET
+      description: >
+        For one Jira project: each member's (including zero) completed story points,
+        Confluence pages edited, total, share and at-risk flag over the last N days,
+        plus unassigned or non-member work and warnings.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example FS.
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: How many days back to look. Defaults to 14.
+  jira:globalPage:
+    - key: fairshare-all-teams
+      title: FairShare – All teams
+      resource: lecturer
+      resolver:
+        function: resolver
+      render: native
+  jira:projectPage:
+    - key: fairshare-project-page
+      title: FairShare
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+  scheduledTrigger:
+    - key: weekly-summary-trigger
+      function: weeklySummary
+      interval: week
+    - key: personal-data-trigger
+      function: personalDataReport
+      interval: week
+  function:
+    - key: personalDataReport
+      handler: index.personalDataReport
+      timeoutSeconds: 900
+    - key: weeklySummary
+      handler: index.weeklySummary
+      # shortcut: one 15-minute run covers many class projects; split the work per project if a site ever needs more.
+      timeoutSeconds: 900
+    - key: getContributionReport
+      handler: index.getContributionReport
+    - key: getMemberSummary
+      handler: index.getMemberSummary
+    - key: suggestRebalanceAction
+      handler: index.suggestRebalanceAction
+    - key: assignIssueAction
+      handler: index.assignIssueAction
+    - key: listAtRiskMembers
+      handler: index.listAtRiskMembers
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: lecturer
+    path: src/frontend/lecturer.jsx
+permissions:
+  scopes:
+    # allowImpersonation lets the weekly job act as the admin who linked the space, instead of as the app.
+    read:jira-work:
+      allowImpersonation: true
+    read:jira-user:
+      allowImpersonation: true
+    write:jira-work: {}
+    storage:app: {}
+    search:confluence:
+      allowImpersonation: true
+    read:page:confluence:
+      allowImpersonation: true
+    write:page:confluence:
+      allowImpersonation: true
+    read:space:confluence:
+      allowImpersonation: true
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/d2b111ea-a7b1-417a-b995-45246c1c3bfe
