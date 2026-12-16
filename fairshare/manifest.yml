@@ -229,3 +229,10 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/d2b111ea-a7b1-417a-b995-45246c1c3bfe
+  rovo:
+    tag: fairshr
+    description: Fair contribution reports, peer review and rebalancing for student project teams
+    keywords:
+      - contribution
+      - peer-review
+      - student-teams
