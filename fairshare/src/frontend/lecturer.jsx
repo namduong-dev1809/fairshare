@@ -3,7 +3,6 @@ import ForgeReconciler, {
   Box,
   Button,
   DynamicTable,
-  Heading,
   Inline,
   Label,
   Link,
@@ -30,7 +29,7 @@ const DAY_OPTIONS = [
 const scrollX = xcss({ overflowX: 'auto', width: '0', minWidth: '100%' });
 
 // How many team summaries are computed at the same time; each one is a full report on the backend.
-const CONCURRENCY = 4;
+const CONCURRENCY = 2;
 
 const HEAD = {
   cells: [
@@ -104,7 +103,6 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Heading size="large">FairShare – All teams</Heading>
       <Text>
         Every team project you can browse, with this period's contribution at a glance. Numbers use your own Jira and
         Confluence permissions. Open a project's FairShare tab for details.

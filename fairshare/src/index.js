@@ -57,6 +57,19 @@ async function findStoryPointFieldIds(client) {
 }
 
 /**
+ * Jira rate-limits bursts (HTTP 429); the roster's 10 parallel windows can trigger it when several reports run at once.
+ * Retries a couple of times, waiting what Retry-After asks (capped, so a resolver never nears its time limit).
+ */
+async function withRetryOn429(request, attempts = 3) {
+  for (let i = 1; ; i++) {
+    const res = await request();
+    if (res.status !== 429 || i >= attempts) return res;
+    const seconds = Number(res.headers?.get?.('Retry-After'));
+    await new Promise((r) => setTimeout(r, Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 500 * i, 3000) + Math.random() * 250)); // jitter: parallel windows must not retry in lockstep
+  }
+}
+
+/**
  * Loads the team roster: human users who can be assigned issues in the project.
  * Without a roster, a member who completed nothing would simply be missing from the report.
  */
@@ -65,8 +78,8 @@ async function getProjectRoster(client, projectKey) {
   // It also only looks at the first 1,000 site users, so we read all 10 windows in parallel.
   const windows = await Promise.all(
     Array.from({ length: 10 }, async (_, i) => {
-      const res = await client
-        .requestJira(route`/rest/api/3/user/assignable/search?project=${projectKey}&startAt=${i * 100}&maxResults=100`);
+      const res = await withRetryOn429(() => client
+        .requestJira(route`/rest/api/3/user/assignable/search?project=${projectKey}&startAt=${i * 100}&maxResults=100`));
       if (!res.ok) throw new Error(`Could not read project members (HTTP ${res.status})`);
       return res.json();
     }),
@@ -502,14 +515,29 @@ async function buildReport(client, rawProjectKey, rawDays) {
     let spaceKey = null;
     let pageEdits = [];
     let linkLoaded = true;
+    let neverLinked = false;
     let projectId = null;
     try {
       projectId = await getProjectId(client, projectKey);
-      spaceKey = (await getSettings(projectId))?.spaceKey ?? null;
+      const settings = await getSettings(projectId);
+      neverLinked = settings === null;
+      spaceKey = settings?.spaceKey ?? null;
     } catch (err) {
       linkLoaded = false;
       console.warn('Reading the Confluence link failed', err);
       warnings.push(`The linked Confluence space could not be loaded (${err.message}); documentation is not counted.`);
+    }
+    // Forge keeps storage per installation, so a link saved from the Jira page may be invisible when the same tools run
+    // through another installation (e.g. MCP). A space with the project's own key is then the obvious team space.
+    if (neverLinked) {
+      try {
+        if (await getSpace(client, projectKey)) {
+          spaceKey = projectKey;
+          warnings.push(`No linked Confluence space found here, so the space with the project's key (${projectKey}) is used.`);
+        }
+      } catch (err) {
+        console.warn('Looking up a same-key Confluence space failed', err);
+      }
     }
     if (!spaceKey) {
       if (linkLoaded) warnings.push('No Confluence space linked to this project yet, so documentation is not counted.');
@@ -751,7 +779,8 @@ resolver.define('setSpaceKey', async ({ payload, context }) => {
   }
   const spaceKey = String(payload?.spaceKey ?? '').trim();
   if (!spaceKey) {
-    await kvs.delete(spaceStorageKey(projectId));
+    // Kept as an explicit "unlinked" record, so the same-key fallback in buildReport does not relink it.
+    await kvs.set(spaceStorageKey(projectId), { spaceKey: null, unlinkedAt: new Date().toISOString() });
     return { spaceKey: null };
   }
   if (!SPACE_KEY_PATTERN.test(spaceKey)) {

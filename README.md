@@ -79,7 +79,7 @@ Requires Node.js ≥ 24.22.1 and the [Forge CLI](https://developer.atlassian.com
 ```bash
 cd fairshare
 npm install
-npm test                      # 40 tests: scoring, rebalancing, peer review, report page, privacy job, and the backend against faked Jira/Confluence/KVS
+npm test                      # 42 tests: scoring, rebalancing, peer review, report page, privacy job, and the backend against faked Jira/Confluence/KVS
 forge register                # registers the app under your Atlassian developer account
 forge deploy -e development
 forge install --site <your-site>.atlassian.net --product jira -e development

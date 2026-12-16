@@ -47,7 +47,13 @@ const json = (body, status = 200) => ({ ok: status < 400, status, json: async ()
 function jira(path, opts) {
   calls.push(path);
   if (path === '/rest/api/3/field') return json([{ id: 'customfield_10016', name: 'Story point estimate' }]);
-  if (path.startsWith('/rest/api/3/user/assignable/search')) return json(path.includes('startAt=0&') ? world.roster : []);
+  if (path.startsWith('/rest/api/3/user/assignable/search')) {
+    if (world.rateLimited > 0 && path.includes('startAt=0&')) {
+      world.rateLimited -= 1;
+      return json({}, 429);
+    }
+    return json(path.includes('startAt=0&') ? world.roster : []);
+  }
   if (path.startsWith('/rest/api/3/users/search')) return json([]);
   if (path === '/rest/api/3/search/jql') {
     const { jql } = JSON.parse(opts.body);
@@ -78,6 +84,7 @@ function jira(path, opts) {
 function confluence(path, opts = {}) {
   calls.push(path);
   if (path.startsWith('/wiki/api/v2/spaces?keys=FSD')) return json({ results: [{ id: '99', homepageId: '500' }] });
+  if (world.sameKeySpace && path === '/wiki/api/v2/spaces?keys=FS') return json({ results: [{ id: '98', homepageId: '500' }] });
   if (path.startsWith('/wiki/rest/api/search')) return json({ results: world.searchHits, _links: {} });
   const versions = path.match(/^\/wiki\/api\/v2\/pages\/(\d+)\/versions/);
   if (versions) return json({ results: world.versions[versions[1]] ?? [], _links: {} });
@@ -170,6 +177,33 @@ test('report: roster members, unassigned and bot work, and no Confluence link ye
   assert.deepEqual(r.nonMemberIssues, ['FS-4']);
   assert.ok(r.warnings.some((w) => /No Confluence space linked/.test(w)));
   assert.equal(r.storyPointField, true);
+});
+
+test('report: with no link visible, a Confluence space with the project key is used, with a warning', async () => {
+  world.sameKeySpace = true;
+  try {
+    const r = await app.getContributionReport({ projectKey: 'FS' });
+    assert.equal(r.spaceKey, 'FS');
+    assert.ok(r.warnings.some((w) => /project's key \(FS\) is used/.test(w)));
+    assert.ok(!r.warnings.some((w) => /No Confluence space linked/.test(w)));
+    // An admin's deliberate unlink must win over the fallback.
+    world.admin = true;
+    assert.deepEqual(await app.handler.setSpaceKey({ payload: { spaceKey: '' }, context: ctx() }), { spaceKey: null });
+    const unlinked = await app.getContributionReport({ projectKey: 'FS' });
+    assert.equal(unlinked.spaceKey, null);
+    assert.ok(unlinked.warnings.some((w) => /No Confluence space linked/.test(w)));
+  } finally {
+    store.delete('confluence-space:1');
+    world.sameKeySpace = false;
+  }
+});
+
+test('report: a rate-limited roster read (HTTP 429) is retried instead of failing the report', async () => {
+  world.rateLimited = 1;
+  const r = await app.getContributionReport({ projectKey: 'FS' });
+  assert.equal(r.error, undefined);
+  assert.equal(r.members.length, 3);
+  assert.equal(world.rateLimited, 0);
 });
 
 test('report: an invalid project key is rejected before any API call', async () => {

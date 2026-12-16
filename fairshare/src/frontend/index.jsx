@@ -114,7 +114,7 @@ const PeerResults = ({ peerReview }) => {
       <Text>
         Anonymous averages (1–5), frozen when the round closed. A member's scores appear only when at least 3 teammates
         reviewed them. "Data vs. ratings" compares them with contribution during the round's own{' '}
-        {peerReview.round.periodDays} days and flags disagreement: worth a conversation, not a verdict.
+        {peerReview.round.periodDays} {peerReview.round.periodDays === 1 ? 'day' : 'days'} and flags disagreement: worth a conversation, not a verdict.
       </Text>
       <Box xcss={scrollX}>
         <DynamicTable head={head} rows={rows} />
